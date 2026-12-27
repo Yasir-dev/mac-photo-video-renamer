@@ -193,22 +193,46 @@ begin 'undo: wrong use'; preview --undo .; equal $code 2; preview --undo --apply
 
 # --- Quick Action code from the README, with simulated windows
 begin 'Quick Action'
-awk '/^```zsh$/ {b=1; t=""; next} /^```$/ {if (b && t ~ /display dialog/) printf "%s", t; b=0} b {t = t $0 "\n"}' "$ROOT/README.md" > action
+awk '/^```zsh$/ {b=1; t=""; next} /^```$/ {if (b && t ~ /NSAlert/) printf "%s", t; b=0} b {t = t $0 "\n"}' "$ROOT/README.md" > action
 [[ -s action ]] && ok || bad 'code not found in README'
 mkdir -p home/Library/Scripts bin files; cp "$SCRIPT" home/Library/Scripts/rename-media.zsh
 cat > bin/osascript <<'STUB'
 #!/bin/zsh
 cat > "$LOG.applescript"
-print -r -- "[$3] $2" >> "$LOG"
+print -r -- "[$3] $2
+$4
+<$5|$6|$7>" >> "$LOG"
 [[ $3 == Undo ]] && print "button returned:$RESULT"
 [[ $3 != Rename || $ANSWER == Rename ]]
 STUB
-chmod +x bin/osascript; cd files; make VID20261224123455.mp4
+print -r -- '#!/bin/sh
+printf "%s\n" "(" "$LANGS" ")"' > bin/defaults
+export LANGS='    "en-US"'
+chmod +x bin/*; cd files; make VID20261224123455.mp4
 click() { rm -f ../log; RESULT=${2:-OK} HOME="$D/home" PATH="$D/bin:$PATH" LOG="$D/log" ANSWER=$1 /bin/zsh -c "$(<../action)" zsh "$PWD"/*; log=$(<../log) }
-click Cancel; equal "$(print -r -- *)" VID20261224123455.mp4; has "$log" '[Rename] VID20261224123455.mp4'
+click Cancel; equal "$(print -r -- *)" VID20261224123455.mp4; has "$log" '[Rename] Would rename: 1,'; has "$log" 'VID20261224123455.mp4  ->  20261224-123455.mp4'
 click Rename Undo; equal "$(print -r -- *)" VID20261224123455.mp4; has "$log" '[OK] Restored: 1, not restored: 0'
 click Rename OK; equal "$(print -r -- *)" 20261224-123455.mp4; has "$log" '[Undo] Renamed: 1'
 click Rename; has "$log" '[OK] Nothing to rename.'
+rm -f *; for i in {10..59}; do make VID202612241234$i.mp4; done   # the window lists every file
+click Cancel; equal "$(grep -c -- '  ->  ' ../log)" 50
+rm -f *; make VID20261224123455.mp4 'Müller SKIPPED.jpg'   # language of macOS
+LANGS=$'    "de-DE",\n    "en-US"'; click Rename Undo
+has "$log" '[Rename] Werden umbenannt: 1, bereits korrekt: 0, übersprungen: 1, Fehler: 0'
+has "$log" $'Werden umbenannt (1)\n    VID20261224123455.mp4  ->  20261224-123455.mp4\n\nÜbersprungen: kein verlässliches Datum mit Uhrzeit (1)\n    Müller SKIPPED.jpg'
+has "$log" '<In Datum-Uhrzeit umbenennen|Umbenennen|Abbrechen>'
+has "$log" '<In Datum-Uhrzeit umbenennen|Rückgängig|Abbrechen>'
+has "$log" '[OK] Wiederhergestellt: 1, nicht wiederhergestellt: 0'
+equal "$(print -r -- VID*)" VID20261224123455.mp4
+for pair in 'fr-CA|Renommer' 'es-419|Renombrar' 'it|Rinomina' 'ja-JP|Rename' 'frr|Rename'; do
+  LANGS="    \"${pair%|*}\""; click Cancel; has "$log" "|${pair#*|}|"
+done
+LANGS=$'    "ja-JP",\n    "fr-FR"'; click Cancel; has "$log" '|Renommer|Annuler>'   # next language in the list
+LANGS=''; click Cancel; has "$log" '|Rename|Cancel>'
+LANGS='    "en-US"'; rm -f *   # mixed files are sorted into groups
+make a.jpg IMG_20261224_123455.jpg $'b\nc.jpg' VID20261225123455.mp4 IMG-20261224-WA0001.jpg; click Cancel
+has "$log" $'Would rename (2)\n    IMG_20261224_123455.jpg  ->  20261224-123455.jpg\n    VID20261225123455.mp4  ->  20261225-123455.mp4\n\nSkipped: no reliable date and time (3)\n'
+has "$log" $'    b\n    c.jpg\n'
 osacompile -o ../dialog.scpt ../log.applescript && ok || bad 'AppleScript does not compile'
 
 cd "$ROOT"

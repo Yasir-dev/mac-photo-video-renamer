@@ -2,6 +2,7 @@
 
 Rename photos and videos from different phones to one format: `YYYYMMDD-HHMMSS`.
 
+
 Select the files in Finder, right-click, and rename them all at the same time.
 
 | Before | After |
@@ -63,37 +64,151 @@ mkdir -p ~/Library/Scripts && cp rename-media.zsh ~/Library/Scripts/
 ```zsh
 script="$HOME/Library/Scripts/rename-media.zsh"
 
+# The window uses the first language in the macOS settings that is in this table.
+words=()
+for lang in ${(f)"$(defaults read -g AppleLanguages 2>/dev/null | sed -nE 's/^ *"?([a-z]+).*/\1/p')"} en; do
+  case $lang in
+    en) words=("Rename to date-time" "Rename" "Cancel" "Undo"
+      "Would rename" "Renamed" "already correct" "skipped" "errors" "Restored" "not restored"
+      "Nothing to undo." "Nothing to rename."
+      "Skipped" "Not found" "Failed" "Not restored"
+      "no reliable date and time" "file not found" "already exists" "cannot rename"
+      "Cannot write the undo log. No more files were renamed.") ;;
+    de) words=("In Datum-Uhrzeit umbenennen" "Umbenennen" "Abbrechen" "Rückgängig"
+      "Werden umbenannt" "Umbenannt" "bereits korrekt" "übersprungen" "Fehler" "Wiederhergestellt" "nicht wiederhergestellt"
+      "Nichts rückgängig zu machen." "Nichts umzubenennen."
+      "Übersprungen" "Nicht gefunden" "Fehlgeschlagen" "Nicht wiederhergestellt"
+      "kein verlässliches Datum mit Uhrzeit" "Datei nicht gefunden" "existiert bereits" "Umbenennen nicht möglich"
+      "Das Rückgängig-Protokoll kann nicht geschrieben werden. Es wurden keine weiteren Dateien umbenannt.") ;;
+    fr) words=("Renommer en date-heure" "Renommer" "Annuler" "Rétablir les noms"
+      "À renommer" "Renommés" "déjà corrects" "ignorés" "erreurs" "Rétablis" "non rétablis"
+      "Rien à rétablir." "Rien à renommer."
+      "Ignorés" "Introuvable" "Échec" "Non rétabli"
+      "pas de date et heure fiables" "fichier introuvable" "existe déjà" "impossible de renommer"
+      "Impossible d’écrire le journal d’annulation. Aucun autre fichier n’a été renommé.") ;;
+    es) words=("Renombrar a fecha y hora" "Renombrar" "Cancelar" "Deshacer"
+      "Se renombrarán" "Renombrados" "ya correctos" "omitidos" "errores" "Restaurados" "no restaurados"
+      "Nada que deshacer." "Nada que renombrar."
+      "Omitidos" "No encontrado" "Error" "No restaurado"
+      "sin fecha y hora fiables" "archivo no encontrado" "ya existe" "no se puede renombrar"
+      "No se puede escribir el registro para deshacer. No se renombraron más archivos.") ;;
+    it) words=("Rinomina in data e ora" "Rinomina" "Annulla" "Ripristina nomi"
+      "Da rinominare" "Rinominati" "già corretti" "ignorati" "errori" "Ripristinati" "non ripristinati"
+      "Niente da ripristinare." "Niente da rinominare."
+      "Ignorati" "Non trovato" "Errore" "Non ripristinato"
+      "data e ora non affidabili" "file non trovato" "esiste già" "impossibile rinominare"
+      "Impossibile scrivere il registro di ripristino. Nessun altro file è stato rinominato.") ;;
+  esac
+  (( $#words )) && break
+done
+
+# Translates the messages of the script. File names do not change.
+translate() {
+  print -r -- "$1" | LC_ALL=C sed -E \
+    -e "s/^Would rename: ([0-9]+), already correct: ([0-9]+), skipped: ([0-9]+), errors: ([0-9]+)\$/${words[5]}: \\1, ${words[7]}: \\2, ${words[8]}: \\3, ${words[9]}: \\4/" \
+    -e "s/^Renamed: ([0-9]+), already correct: ([0-9]+), skipped: ([0-9]+), errors: ([0-9]+)\$/${words[6]}: \\1, ${words[7]}: \\2, ${words[8]}: \\3, ${words[9]}: \\4/" \
+    -e "s/^Restored: ([0-9]+), not restored: ([0-9]+)\$/${words[10]}: \\1, ${words[11]}: \\2/" \
+    -e "s/^Nothing to undo\.\$/${words[12]}/" \
+    -e "s/^Nothing to rename\.\$/${words[13]}/" \
+    -e "s/^NOT FOUND  /${words[15]}  /" \
+    -e "s/^(FAILED     )Cannot write the undo log\..*/\\1${words[22]}/" \
+    -e "s/^FAILED     /${words[16]}     /" \
+    -e "s/^(NOT RESTORED  .*  \()file not found\)\$/\\1${words[19]})/" \
+    -e "s/^(NOT RESTORED  .*) already exists\)\$/\\1 ${words[20]})/" \
+    -e "s/^(NOT RESTORED  .*  \()cannot rename\)\$/\\1${words[21]})/" \
+    -e "s/^NOT RESTORED  /${words[17]}  /"
+}
+
+# ask TEXT BUTTON [LIST]: shows a window. LIST can have any length, because it scrolls.
 ask() {
-  osascript - "$1" "$2" <<'END'
-on run {msg, btn}
-  if btn is "OK" then
-    display dialog msg with title "Rename to date-time" buttons {"OK"} default button "OK"
-  else if btn is "Undo" then
-    display dialog msg with title "Rename to date-time" buttons {"Undo", "OK"} default button "OK"
+  local label=OK
+  case $2 in Rename) label=${words[2]} ;; Undo) label=${words[4]} ;; esac
+  osascript - "$(translate "$1")" "$2" "$(translate "$3")" "${words[1]}" "$label" "${words[3]}" <<'END'
+use framework "AppKit"
+use scripting additions
+on run {msg, btn, details, windowTitle, btnLabel, cancelLabel}
+  set ca to current application
+  set theApp to ca's NSApplication's sharedApplication()
+  theApp's setActivationPolicy:1
+  set theAlert to ca's NSAlert's alloc()'s init()
+  theAlert's setMessageText:windowTitle
+  theAlert's setInformativeText:msg
+  if btn is "Undo" then
+    set btns to {"OK", btnLabel}
+  else if btn is "OK" then
+    set btns to {"OK"}
   else
-    display dialog msg with title "Rename to date-time" buttons {"Cancel", btn} default button btn cancel button "Cancel"
+    set btns to {btnLabel, cancelLabel}
   end if
+  repeat with b in btns
+    theAlert's addButtonWithTitle:(contents of b)
+  end repeat
+  if btn is "Rename" then (item 2 of (theAlert's buttons() as list))'s setKeyEquivalent:(character id 27) -- Esc
+  if details is not "" then
+    set h to 20 + 17 * (count paragraphs of details)
+    if h > 400 then set h to 400
+    set scroller to ca's NSTextView's scrollableTextView()
+    scroller's setFrame:(ca's NSMakeRect(0, 0, 560, h))
+    scroller's setBorderType:1
+    scroller's setAutohidesScrollers:false
+    scroller's setScrollerStyle:0 -- always show the scroll bar
+    set listView to scroller's documentView()
+    listView's setString:details
+    listView's setFont:(ca's NSFont's systemFontOfSize:13)
+    listView's setTextColor:(ca's NSColor's labelColor())
+    listView's setEditable:false
+    -- Headings are bold: lines without indentation that end with a number in parentheses
+    set regex to ca's NSRegularExpression's regularExpressionWithPattern:"(?m)^\\S.* \\(\\d+\\)$" options:0 |error|:(missing value)
+    repeat with found in (regex's matchesInString:details options:0 range:{0, (listView's |string|()'s |length|()) as integer}) as list
+      listView's setFont:(ca's NSFont's boldSystemFontOfSize:13) range:(found's range())
+    end repeat
+    theAlert's setAccessoryView:scroller
+  end if
+  theApp's activateIgnoringOtherApps:true
+  set answer to (theAlert's runModal()) as integer
+  if answer is 1000 then return "button returned:first"
+  if btn is "Undo" then return "button returned:Undo"
+  error number -128
 end run
 END
 }
 
-shorten() { print -r -- "$1" | grep -vE '^(Preview only|Would rename:|$)' | head -n 15; print; print -r -- "$1" | grep -E '^(Would rename|Renamed):' }
+totals='^(Would rename: [0-9]|Renamed: [0-9]|Restored: [0-9]|Nothing to undo)'
+total() { print -r -- "$1" | grep -E "$totals" }
+
+# Sorts the preview into groups. Each group has a heading with the number of files.
+list() {
+  print -r -- "$1" | grep -vE "$totals|^Preview only|^\$" | LC_ALL=C awk \
+    -v r="${words[5]}" -v s="${words[14]}: ${words[18]}" -v n="${words[15]}" '
+    type == "" { type = /^SKIPPED    / && !/  ->  / ? "s" : /^NOT FOUND  / ? "n" : "r" }
+    {
+      done = type == "n" || (type == "s" ? /  \(no reliable date and time\)$/ : /  ->  /)
+      if (type == "s") { sub(/^SKIPPED    /, ""); sub(/  \(no reliable date and time\)$/, "") }
+      if (type == "n") sub(/^NOT FOUND  /, "")
+      text[type] = text[type] "    " $0 "\n"
+      if (done) { count[type]++; type = "" }
+    }
+    function group(type, heading) {
+      if (count[type]) { printf "%s%s (%d)\n%s", gap, heading, count[type], text[type]; gap = "\n" }
+    }
+    END { group("r", r); group("s", s); group("n", n) }'
+}
 
 preview=$(zsh "$script" "$@" 2>&1)
 if [[ $preview != *"Would rename: "[1-9]* ]]; then
   ask "Nothing to rename.
-
-$(shorten "$preview")" "OK" >/dev/null
+$(total "$preview")" "OK" "$(list "$preview")" >/dev/null
   exit 0
 fi
 
-ask "$(shorten "$preview")" "Rename" >/dev/null 2>&1 || exit 0
+ask "$(total "$preview")" "Rename" "$(list "$preview")" >/dev/null 2>&1 || exit 0
 result=$(zsh "$script" --apply "$@" 2>&1)
-summary=$(print -r -- "$result" | grep -E '^(FAILED|NOT FOUND|Renamed:)' | tail -n 15)
-if [[ $summary != *"Renamed: "[1-9]* ]]; then
-  ask "$summary" "OK" >/dev/null
-elif [[ $(ask "$summary" "Undo") == *"returned:Undo"* ]]; then
-  ask "$(zsh "$script" --undo 2>&1 | grep -vE '^$|  ->  ' | tail -n 15)" "OK" >/dev/null
+errors=$(print -r -- "$result" | grep -E '^(FAILED|NOT FOUND) ')
+if [[ $result != *"Renamed: "[1-9]* ]]; then
+  ask "$(total "$result")" "OK" "$errors" >/dev/null
+elif [[ $(ask "$(total "$result")" "Undo" "$errors") == *"returned:Undo"* ]]; then
+  result=$(zsh "$script" --undo 2>&1)
+  ask "$(total "$result")" "OK" "$(print -r -- "$result" | grep '^NOT RESTORED ')" >/dev/null
 fi
 ```
 
@@ -121,9 +236,15 @@ fi
 2. Right-click the selection.
 3. Click **Quick Actions**, then click **Rename to date-time**.
 4. If macOS asks for access to the folder, allow it.
-5. Read the preview. It shows a maximum of 15 lines and the total number of files.
+5. Read the preview. It shows the total number of files and a list of the files. The list has groups: files to rename, skipped files, and files that were not found. Scroll to see the full list.
 6. Click **Rename** to rename the files. Click **Cancel** to stop.
 7. Read the result. Click **OK** to keep the new names. Click **Undo** to restore the old names.
+
+### Language
+
+The windows use the language of your Mac. These languages are available: English, German, French, Spanish and Italian. If your language is not available, the tool uses the next language in your macOS settings that is available, or English.
+
+The name in the Quick Actions menu is the name that you typed in Automator. The messages in Terminal are in English.
 
 ## Use in Terminal
 
